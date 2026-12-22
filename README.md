@@ -22,7 +22,8 @@ Or download the archive for your machine from the
 [releases page](https://github.com/effect-digital/snapshooter-tui/releases), unpack it and
 move `snaptui` somewhere on your `PATH`.
 
-snaptui checks for a newer release when it starts. Press `ctrl+u` to install it, or run
+snaptui checks for a newer release when it starts. Choose Update in the menu or press
+`ctrl+u` to install it, or run
 `brew upgrade --cask snaptui` if you installed with Homebrew.
 
 ## Get started
@@ -58,6 +59,7 @@ finds the monthly backup from 1st December.
 | ↑ ↓ | move |
 | enter | select |
 | esc | clear the filter, or go back |
+| 1 to 4 | pick that item on the main menu |
 | ctrl+u | install a newer release when one is offered |
 | ctrl+c | quit, or cancel a running restore |
 

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,9 +91,12 @@ type (
 	existsMsg     struct{ exists bool }
 	doneMsg       struct{ err error }
 	failedMsg     struct{ err error }
-	releaseMsg    struct{ release *selfupdate.Release }
-	updatedMsg    struct{ err error }
-	tickMsg       struct{}
+	releaseMsg    struct {
+		release *selfupdate.Release
+		version string
+	}
+	updatedMsg struct{ err error }
+	tickMsg    struct{}
 )
 
 type Model struct {
@@ -134,6 +138,7 @@ type Model struct {
 
 	release    *selfupdate.Release
 	updateNote string
+	newVersion string
 }
 
 func New(options Options) Model {
@@ -150,11 +155,7 @@ func New(options Options) Model {
 		height:  24,
 		screen:  screenToken,
 	}
-	model.pickers[screenMenu] = newPicker("What would you like to do?", []pickItem{
-		{label: "Back up", detail: "run a backup job now"},
-		{label: "Restore", detail: "restore an existing backup to this machine"},
-		{label: "Job health", detail: "every job's latest backup, with problems first"},
-	})
+	model.pickers[screenMenu] = menuPicker("")
 	model.target = model.config.Last
 	if options.Token != "" {
 		model.client = api.New(options.Token)
@@ -178,7 +179,10 @@ func checkRelease(version string) tea.Cmd {
 		defer cancel()
 		// A failed check must never get in the way of a restore.
 		release, _ := update.Check(ctx, version)
-		return releaseMsg{release}
+		if release == nil {
+			return releaseMsg{}
+		}
+		return releaseMsg{release, release.Version()}
 	}
 }
 
@@ -364,17 +368,39 @@ func (model Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case releaseMsg:
 		model.release = msg.release
+		model.newVersion = msg.version
+		model.pickers[screenMenu] = menuPicker(msg.version)
 		return model, nil
 
 	case updatedMsg:
-		model.updateNote = fmt.Sprintf("Updated to %s. Restart snaptui to use it.", model.release.Version())
+		model.updateNote = fmt.Sprintf("Updated to %s. Restart snaptui to use it.", model.newVersion)
 		if msg.err != nil {
 			model.updateNote = "Update failed: " + msg.err.Error()
 		}
 		model.release = nil
+		model.pickers[screenMenu] = menuPicker("")
 		return model, nil
 	}
 	return model, nil
+}
+
+// The Update item is last, so the other items keep their indexes.
+func menuPicker(newVersion string) picker {
+	items := []pickItem{
+		{label: "1. Back up", detail: "run a backup job now"},
+		{label: "2. Restore", detail: "restore an existing backup to this machine"},
+		{label: "3. Job health", detail: "every job's latest backup, with problems first"},
+	}
+	if newVersion != "" {
+		items = append(items, pickItem{label: "4. Update", detail: "install version " + newVersion})
+	}
+	return newPicker("What would you like to do?", items)
+}
+
+func (model Model) startUpdate() (tea.Model, tea.Cmd) {
+	release := model.release
+	model.updateNote = "Installing " + model.newVersion
+	return model, func() tea.Msg { return updatedMsg{update.Apply(context.Background(), release)} }
 }
 
 func (model Model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -389,9 +415,7 @@ func (model Model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return model, tea.Quit
 	case "ctrl+u":
 		if model.release != nil && model.screen != screenRunning {
-			release := model.release
-			model.updateNote = "Installing " + release.Version()
-			return model, func() tea.Msg { return updatedMsg{update.Apply(context.Background(), release)} }
+			return model.startUpdate()
 		}
 		return model, nil
 	}
@@ -421,6 +445,11 @@ func (model Model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			model.screen = screenMenu
 		}
 		return model, nil
+	case screenMenu:
+		// On the main menu a number picks that item and stays out of the search box.
+		if number, err := strconv.Atoi(key.String()); err == nil && number >= 1 && number <= len(model.pickers[screenMenu].items) {
+			return model.choose(number - 1)
+		}
 	}
 	return model.updatePicker(key)
 }
@@ -472,6 +501,9 @@ func (model Model) updatePicker(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (model Model) choose(index int) (tea.Model, tea.Cmd) {
 	switch model.screen {
 	case screenMenu:
+		if index == 3 {
+			return model.startUpdate()
+		}
 		if index == 2 {
 			model.wantHealth = true
 			model.loading = "Loading job health"
@@ -841,7 +873,7 @@ func (model Model) View() string {
 		footer = "Error: " + model.err.Error() + "\n" + footer
 	}
 	if model.release != nil {
-		footer += "\n" + fmt.Sprintf("Version %s is available. Press ctrl+u to install it.", model.release.Version())
+		footer += "\n" + fmt.Sprintf("Version %s is available. Choose Update in the menu, or press ctrl+u.", model.newVersion)
 	}
 	if model.updateNote != "" {
 		footer += "\n" + model.updateNote
