@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/christian-thomas/snapshooter-tui/internal/api"
+	"github.com/effect-digital/snapshooter-tui/internal/api"
 )
 
 func healthJob(name string, status string, created string) api.Job {

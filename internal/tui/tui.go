@@ -21,9 +21,9 @@ import (
 	"github.com/creativeprojects/go-selfupdate"
 	"github.com/zalando/go-keyring"
 
-	"github.com/christian-thomas/snapshooter-tui/internal/api"
-	"github.com/christian-thomas/snapshooter-tui/internal/restore"
-	"github.com/christian-thomas/snapshooter-tui/internal/update"
+	"github.com/effect-digital/snapshooter-tui/internal/api"
+	"github.com/effect-digital/snapshooter-tui/internal/restore"
+	"github.com/effect-digital/snapshooter-tui/internal/update"
 )
 
 const (

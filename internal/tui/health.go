@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/christian-thomas/snapshooter-tui/internal/api"
+	"github.com/effect-digital/snapshooter-tui/internal/api"
 )
 
 // health ranks a job by how much attention it needs (lowest first) and describes its state.

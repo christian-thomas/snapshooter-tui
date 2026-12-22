@@ -8,7 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/zalando/go-keyring"
 
-	"github.com/christian-thomas/snapshooter-tui/internal/tui"
+	"github.com/effect-digital/snapshooter-tui/internal/tui"
 )
 
 // Set by GoReleaser at build time.

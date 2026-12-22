@@ -1,4 +1,4 @@
-module github.com/christian-thomas/snapshooter-tui
+module github.com/effect-digital/snapshooter-tui
 
 go 1.27.5
 
