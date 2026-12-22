@@ -15,6 +15,18 @@ things:
 
 This is an unofficial tool and is not affiliated with SnapShooter or DigitalOcean.
 
+## Install
+
+Download the archive for your machine from the releases page, or with the GitHub CLI on an
+Apple silicon Mac:
+
+```sh
+gh release download --repo christian-thomas/snapshooter-tui --pattern '*darwin_arm64.tar.gz' --output - | tar -xz snaptui
+mv snaptui /usr/local/bin/
+```
+
+snaptui checks for a newer release on start and installs it when you press `ctrl+u`.
+
 ## Use
 
 ```sh
