@@ -112,3 +112,31 @@ func TestDownloadErrorHidesPresignedURL(test *testing.T) {
 		test.Errorf("error leaks the link: %v", err)
 	}
 }
+
+func TestSaveRefusesToOverwriteAndCleansUpFailures(test *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/missing" {
+			response.WriteHeader(http.StatusForbidden)
+			return
+		}
+		fmt.Fprint(response, "dump")
+	}))
+	defer server.Close()
+	destination := filepath.Join(test.TempDir(), "shop.sql.gz")
+
+	if err := Save(context.Background(), server.URL+"/missing", destination, &Progress{}); err == nil {
+		test.Fatal("expected a failed download")
+	}
+	if _, err := os.Stat(destination); err == nil {
+		test.Fatal("a failed download left a partial file")
+	}
+	if err := Save(context.Background(), server.URL, destination, &Progress{}); err != nil {
+		test.Fatal(err)
+	}
+	if err := Save(context.Background(), server.URL+"/missing", destination, &Progress{}); err == nil || !strings.Contains(err.Error(), "already exists") {
+		test.Fatalf("expected a refusal to overwrite, got %v", err)
+	}
+	if content, _ := os.ReadFile(destination); string(content) != "dump" {
+		test.Errorf("the existing file was touched: %q", content)
+	}
+}

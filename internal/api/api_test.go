@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -82,5 +83,28 @@ func TestDownloadAndErrors(test *testing.T) {
 	var apiError *Error
 	if !errors.As(err, &apiError) || apiError.Status != 404 || apiError.Message != "Backup Not Found" {
 		test.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestStartBackupAndShow(test *testing.T) {
+	client := testClient(test, func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet {
+			fmt.Fprint(writer, `{"data":{"id":"new","status":"running"}}`)
+			return
+		}
+		var payload map[string]bool
+		if json.NewDecoder(request.Body).Decode(&payload) != nil || !payload["is_manual"] || len(payload) != 5 || payload["is_daily"] || request.URL.Path != "/jobs/job/backups/start" {
+			test.Errorf("unexpected start request: %s %v", request.URL.Path, payload)
+		}
+		writer.WriteHeader(http.StatusAccepted)
+		fmt.Fprint(writer, `{"status":"pending","backup_id":"new"}`)
+	})
+	backupID, err := client.StartBackup(context.Background(), "job")
+	if err != nil || backupID != "new" {
+		test.Fatalf("backupID=%q err=%v", backupID, err)
+	}
+	backup, err := client.Backup(context.Background(), backupID)
+	if err != nil || backup.Status != "running" {
+		test.Fatalf("backup=%+v err=%v", backup, err)
 	}
 }

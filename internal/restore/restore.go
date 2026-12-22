@@ -142,6 +142,23 @@ func Run(ctx context.Context, downloadURL string, target Target, replace bool, p
 	return nil
 }
 
+// Save downloads the dump to destination and refuses to overwrite an existing file.
+func Save(ctx context.Context, downloadURL string, destination string, progress *Progress) error {
+	file, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%s already exists", destination)
+	}
+	if err != nil {
+		return err
+	}
+	if err := download(ctx, downloadURL, file, progress); err != nil {
+		file.Close()
+		os.Remove(destination)
+		return fmt.Errorf("download failed: %w", err)
+	}
+	return file.Close()
+}
+
 func download(ctx context.Context, downloadURL string, destination io.Writer, progress *Progress) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {

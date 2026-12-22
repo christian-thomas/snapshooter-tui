@@ -2,8 +2,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -82,10 +84,30 @@ type Backup struct {
 }
 
 type Job struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Recipe    string `json:"recipe"`
-	LastRanAt string `json:"last_ran_at"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Recipe             string `json:"recipe"`
+	LastRanAt          string `json:"last_ran_at"`
+	LatestBackupStatus string `json:"latest_backup_status"`
+	// Raw, so an unexpected shape here cannot stop the job list from loading.
+	RawSchedule json.RawMessage `json:"schedule"`
+}
+
+// Interval returns how often the job's active schedule runs, or zero when none is active.
+func (job Job) Interval() time.Duration {
+	var schedules []struct {
+		Status        string  `json:"status"`
+		Frequency     float64 `json:"frequency"`
+		FrequencyMode string  `json:"frequency_mode"`
+	}
+	_ = json.Unmarshal(job.RawSchedule, &schedules)
+	for _, schedule := range schedules {
+		unit := map[string]time.Duration{"hour": time.Hour, "minute": time.Minute}[schedule.FrequencyMode]
+		if schedule.Status == "active" && schedule.Frequency > 0 && unit > 0 {
+			return time.Duration(schedule.Frequency * float64(unit))
+		}
+	}
+	return 0
 }
 
 func (client *Client) Jobs(ctx context.Context) ([]Job, error) {
@@ -103,22 +125,54 @@ func (client *Client) Download(ctx context.Context, backupID string) (map[string
 		Data map[string]string `json:"data"`
 	}
 	endpoint := fmt.Sprintf("%s/backups/%s/download", client.BaseURL, url.PathEscape(backupID))
-	if err := client.do(ctx, http.MethodPost, endpoint, &result); err != nil {
+	if err := client.do(ctx, http.MethodPost, endpoint, nil, &result); err != nil {
 		return nil, err
 	}
 	return result.Data, nil
 }
 
+// StartBackup asks SnapShooter to run the job now and returns the new backup's ID.
+func (client *Client) StartBackup(ctx context.Context, jobID string) (string, error) {
+	// The docs do not show whether the response is wrapped in "data", so accept both.
+	var result struct {
+		BackupID string `json:"backup_id"`
+		Data     struct {
+			BackupID string `json:"backup_id"`
+		} `json:"data"`
+	}
+	endpoint := fmt.Sprintf("%s/jobs/%s/backups/start", client.BaseURL, url.PathEscape(jobID))
+	// The API rejects the request unless every tag is present.
+	tags := map[string]bool{"is_manual": true, "is_hourly": false, "is_daily": false, "is_weekly": false, "is_monthly": false}
+	if err := client.do(ctx, http.MethodPost, endpoint, tags, &result); err != nil {
+		return "", err
+	}
+	if result.BackupID == "" {
+		result.BackupID = result.Data.BackupID
+	}
+	if result.BackupID == "" {
+		return "", errors.New("SnapShooter started the backup but returned no backup ID")
+	}
+	return result.BackupID, nil
+}
+
+func (client *Client) Backup(ctx context.Context, backupID string) (Backup, error) {
+	var result struct {
+		Data Backup `json:"data"`
+	}
+	endpoint := fmt.Sprintf("%s/backups/%s", client.BaseURL, url.PathEscape(backupID))
+	return result.Data, client.do(ctx, http.MethodGet, endpoint, nil, &result)
+}
+
 func list[T any](ctx context.Context, client *Client, path string, query url.Values) ([]T, error) {
 	var all []T
 	next := fmt.Sprintf("%s%s?%s", client.BaseURL, path, query.Encode())
-	// shortcut: the docs show no paging parameter, so this follows links.next and stops at maxPages. Revisit once a live response shows how paging works.
+	// shortcut: stops at maxPages (2,000 items); raise it if a job ever holds more completed backups.
 	for pageCount := 0; next != "" && pageCount < maxPages; pageCount++ {
 		var result struct {
 			Data  []T             `json:"data"`
 			Links json.RawMessage `json:"links"`
 		}
-		if err := client.do(ctx, http.MethodGet, next, &result); err != nil {
+		if err := client.do(ctx, http.MethodGet, next, nil, &result); err != nil {
 			return nil, err
 		}
 		all = append(all, result.Data...)
@@ -148,10 +202,21 @@ func (client *Client) nextPage(rawLinks json.RawMessage, query url.Values) strin
 	return parsed.String()
 }
 
-func (client *Client) do(ctx context.Context, method string, endpoint string, into any) error {
-	request, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
+func (client *Client) do(ctx context.Context, method string, endpoint string, payload any, into any) error {
+	var body io.Reader
+	if payload != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return err
+	}
+	if payload != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
 	request.Header.Set("Authorization", "Bearer "+client.Token)
 	request.Header.Set("Accept", "application/json")
@@ -160,7 +225,7 @@ func (client *Client) do(ctx context.Context, method string, endpoint string, in
 		return err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 32<<20))
+	content, err := io.ReadAll(io.LimitReader(response.Body, 32<<20))
 	if err != nil {
 		return err
 	}
@@ -168,11 +233,11 @@ func (client *Client) do(ctx context.Context, method string, endpoint string, in
 		var failure struct {
 			Message string `json:"message"`
 		}
-		_ = json.Unmarshal(body, &failure)
+		_ = json.Unmarshal(content, &failure)
 		if failure.Message == "" {
 			failure.Message = http.StatusText(response.StatusCode)
 		}
 		return &Error{Status: response.StatusCode, Message: failure.Message}
 	}
-	return json.Unmarshal(body, into)
+	return json.Unmarshal(content, into)
 }

@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,7 +41,11 @@ type screen int
 
 const (
 	screenToken screen = iota
+	screenMenu
+	screenHealth
 	screenJobs
+	screenStartBackup
+	screenBackingUp
 	screenBackups
 	screenFiles
 	screenKind
@@ -51,12 +56,21 @@ const (
 	screenDone
 )
 
+const (
+	modeBackup = iota
+	modeRestore
+	modeBoth
+)
+
 var previous = map[screen]screen{
-	screenBackups:   screenJobs,
-	screenFiles:     screenBackups,
-	screenKind:      screenFiles,
-	screenContainer: screenKind,
-	screenConfirm:   screenForm,
+	screenJobs:        screenMenu,
+	screenStartBackup: screenJobs,
+	screenHealth:      screenMenu,
+	screenBackups:     screenJobs,
+	screenFiles:       screenBackups,
+	screenKind:        screenFiles,
+	screenContainer:   screenKind,
+	screenConfirm:     screenForm,
 }
 
 var unsafeNameCharacters = regexp.MustCompile(`[^A-Za-z0-9_]`)
@@ -70,6 +84,8 @@ type Options struct {
 type (
 	jobsMsg       struct{ jobs []api.Job }
 	backupsMsg    struct{ backups []api.Backup }
+	startedMsg    struct{ backupID string }
+	statusMsg     struct{ backup api.Backup }
 	containersMsg struct{ containers []restore.Container }
 	existsMsg     struct{ exists bool }
 	doneMsg       struct{ err error }
@@ -87,6 +103,14 @@ type Model struct {
 	loading string
 	err     error
 	height  int
+	mode    int
+	result  string
+	config  config
+
+	wantHealth  bool
+	healthJobs  []api.Job
+	kindActions []string
+	savePath    string
 
 	jobs       []api.Job
 	backups    []api.Backup
@@ -121,14 +145,20 @@ func New(options Options) Model {
 		options: options,
 		pickers: map[screen]picker{},
 		token:   token,
-		target:  loadTarget(),
+		config:  loadConfig(),
 		bar:     progress.New(progress.WithDefaultGradient()),
 		height:  24,
 		screen:  screenToken,
 	}
+	model.pickers[screenMenu] = newPicker("What would you like to do?", []pickItem{
+		{label: "Back up", detail: "run a backup job now"},
+		{label: "Restore", detail: "restore an existing backup to this machine"},
+		{label: "Job health", detail: "every job's latest backup, with problems first"},
+	})
+	model.target = model.config.Last
 	if options.Token != "" {
 		model.client = api.New(options.Token)
-		model.screen = screenJobs
+		model.screen = screenMenu
 		model.loading = "Loading backup jobs"
 	}
 	return model
@@ -174,17 +204,32 @@ func configPath() string {
 	return filepath.Join(home, ".config", "snaptui", "config.json")
 }
 
-func loadTarget() restore.Target {
-	target := restore.Target{Host: "127.0.0.1", Port: "3306", User: "root"}
-	if content, err := os.ReadFile(configPath()); err == nil {
-		_ = json.Unmarshal(content, &target)
-	}
-	return target
+// profile is where one job's file was last restored, so the next restore can reuse it.
+type profile struct {
+	restore.Target
+	Database      string `json:"database"`
+	NeedsPassword bool   `json:"needs_password"`
 }
 
-// The password and database name are tagged out of the JSON, so only connection details persist.
-func saveTarget(target restore.Target) {
-	content, err := json.MarshalIndent(target, "", "  ")
+type config struct {
+	Last     restore.Target     `json:"last"`
+	Profiles map[string]profile `json:"profiles"`
+}
+
+func loadConfig() config {
+	settings := config{Last: restore.Target{Host: "127.0.0.1", Port: "3306", User: "root"}}
+	if content, err := os.ReadFile(configPath()); err == nil {
+		_ = json.Unmarshal(content, &settings)
+	}
+	if settings.Profiles == nil {
+		settings.Profiles = map[string]profile{}
+	}
+	return settings
+}
+
+// Passwords are tagged out of the JSON and never reach the file.
+func saveConfig(settings config) {
+	content, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil || configPath() == "" {
 		return
 	}
@@ -210,6 +255,9 @@ func (model Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if errors.As(msg.err, &apiError) && apiError.Status == 401 {
 			model.err = errors.New("SnapShooter rejected that token")
 			model.screen = screenToken
+		} else if model.screen == screenBackingUp {
+			model.err = fmt.Errorf("lost contact while waiting for the backup, which may still be running at SnapShooter: %w", msg.err)
+			model.screen = screenDone
 		}
 		return model, nil
 
@@ -221,6 +269,11 @@ func (model Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			items[index] = pickItem{label: job.Name, detail: strings.TrimSpace(job.Recipe + "  last ran " + shortTime(job.LastRanAt))}
 		}
 		model.pickers[screenJobs] = newPicker("Backup jobs", items)
+		if model.wantHealth {
+			model.wantHealth = false
+			model.healthJobs, model.pickers[screenHealth] = healthPicker(msg.jobs, time.Now())
+			model.screen = screenHealth
+		}
 		return model, nil
 
 	case backupsMsg:
@@ -237,6 +290,35 @@ func (model Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		model.pickers[screenBackups] = newPicker("Completed backups of "+model.job.Name, items)
 		model.screen = screenBackups
+		return model, nil
+
+	case startedMsg:
+		model.loading = ""
+		model.backup = api.Backup{ID: msg.backupID, Status: "pending"}
+		model.started = time.Now()
+		model.screen = screenBackingUp
+		return model, pollBackup(model.client, msg.backupID)
+
+	case statusMsg:
+		if model.screen != screenBackingUp || msg.backup.ID != model.backup.ID {
+			return model, nil
+		}
+		model.backup = msg.backup
+		switch {
+		case msg.backup.Status == "pending" || msg.backup.Status == "running":
+			return model, pollBackup(model.client, msg.backup.ID)
+		case msg.backup.Status != "completed":
+			model.err = fmt.Errorf("the backup of %s finished with status %s; check it in SnapShooter", model.job.Name, strings.ReplaceAll(msg.backup.Status, "_", " "))
+			model.screen = screenDone
+		case model.mode == modeBackup:
+			model.result = fmt.Sprintf("Backed up %s in %s.", model.job.Name, time.Since(model.started).Round(time.Second))
+			model.screen = screenDone
+		case msg.backup.EncryptionKey != "":
+			model.err = errors.New("the backup completed, but it is encrypted and cannot be restored here yet")
+			model.screen = screenDone
+		default:
+			model = model.showFiles()
+		}
 		return model, nil
 
 	case containersMsg:
@@ -264,6 +346,13 @@ func (model Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return model, tea.Quit
 		}
 		model.err = msg.err
+		model.result = fmt.Sprintf("Restored %s into %s on %s in %s.", path.Base(model.file.Name), model.target.Database, model.targetName(), time.Since(model.started).Round(time.Second))
+		if model.savePath != "" {
+			model.result = fmt.Sprintf("Saved %s.", model.savePath)
+		} else if msg.err == nil {
+			model.config.Profiles[model.profileKey()] = profile{Target: model.target, Database: model.target.Database, NeedsPassword: model.target.Password != ""}
+			saveConfig(model.config)
+		}
 		model.screen = screenDone
 		return model, nil
 
@@ -319,8 +408,17 @@ func (model Model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case screenConfirm:
 		return model.updateConfirm(key)
 	case screenDone:
-		if key.String() == "enter" {
-			model.screen = screenJobs
+		switch {
+		case key.String() == "enter":
+			model.screen = screenMenu
+		case key.String() == "r" && model.canRestoreFinishedBackup():
+			model.mode = modeBoth
+			model = model.showFiles()
+		}
+		return model, nil
+	case screenBackingUp:
+		if key.String() == "esc" {
+			model.screen = screenMenu
 		}
 		return model, nil
 	}
@@ -342,7 +440,7 @@ func (model Model) updateToken(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	model.token.SetValue("")
 	model.client = api.New(token)
-	model.screen = screenJobs
+	model.screen = screenMenu
 	model.loading = "Loading backup jobs"
 	return model, loadJobs(model.client)
 }
@@ -373,45 +471,89 @@ func (model Model) updatePicker(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (model Model) choose(index int) (tea.Model, tea.Cmd) {
 	switch model.screen {
+	case screenMenu:
+		if index == 2 {
+			model.wantHealth = true
+			model.loading = "Loading job health"
+			return model, loadJobs(model.client)
+		}
+		model.mode = index
+		model.screen = screenJobs
+
+	case screenHealth:
+		model.job = model.healthJobs[index]
+		model.mode = modeRestore
+		return model.loadBackups()
+
 	case screenJobs:
 		model.job = model.jobs[index]
-		model.loading = "Loading backups"
+		if model.mode != modeRestore {
+			model.pickers[screenStartBackup] = newPicker("Run a manual backup of "+model.job.Name+" now? It starts on the job's server straight away.", []pickItem{
+				{label: "Back up", detail: "run the backup and wait for it to finish"},
+				{label: "Back up and restore", detail: "then restore the new backup to this machine"},
+			})
+			model.screen = screenStartBackup
+			return model, nil
+		}
+		return model.loadBackups()
+
+	case screenStartBackup:
+		model.mode = modeBackup
+		if index == 1 {
+			model.mode = modeBoth
+		}
+		model.loading = "Starting the backup"
 		client, jobID := model.client, model.job.ID
 		return model, func() tea.Msg {
-			backups, err := client.Backups(context.Background(), jobID)
+			backupID, err := client.StartBackup(context.Background(), jobID)
 			if err != nil {
 				return failedMsg{err}
 			}
-			return backupsMsg{backups}
+			return startedMsg{backupID}
 		}
 
 	case screenBackups:
 		model.backup = model.backups[index]
-		items := make([]pickItem, len(model.backup.Files))
-		for fileIndex, file := range model.backup.Files {
-			item := pickItem{label: path.Base(file.Name), detail: file.Size}
-			if !strings.HasSuffix(file.Name, ".sql.gz") {
-				item.disabled = true
-				item.detail += "  not a gzipped SQL dump"
-			}
-			items[fileIndex] = item
-		}
-		model.pickers[screenFiles] = newPicker("Files in the backup from "+shortTime(model.backup.CreatedAt), items)
-		model.screen = screenFiles
+		model = model.showFiles()
 
 	case screenFiles:
 		model.file = model.backup.Files[index]
-		model.pickers[screenKind] = newPicker("Restore "+path.Base(model.file.Name)+" to", []pickItem{
+		items := []pickItem{
 			{label: "Local MySQL", detail: "the mysql client on this machine"},
 			{label: "Docker container", detail: "docker exec into a running container"},
-		})
+			{label: "Download only", detail: "save the file to " + model.downloadPath() + " without importing"},
+		}
+		model.kindActions = []string{"local", "docker", "download"}
+		if saved, found := model.config.Profiles[model.profileKey()]; found {
+			place := saved.Host
+			if saved.Docker {
+				place = "container " + saved.Container
+			}
+			items = append([]pickItem{{label: "Same as last time", detail: fmt.Sprintf("database %s on %s", saved.Database, place)}}, items...)
+			model.kindActions = append([]string{"profile"}, model.kindActions...)
+		}
+		model.pickers[screenKind] = newPicker("Restore "+path.Base(model.file.Name)+" to", items)
 		model.screen = screenKind
 
 	case screenKind:
-		model.target.Docker = index == 1
-		if !model.target.Docker {
-			return model.showForm(), textinput.Blink
+		model.savePath = ""
+		switch model.kindActions[index] {
+		case "profile":
+			saved := model.config.Profiles[model.profileKey()]
+			model.target = saved.Target
+			model.target.Database = saved.Database
+			if saved.NeedsPassword {
+				return model.showForm(saved.Database, "Password"), textinput.Blink
+			}
+			return model.checkTarget()
+		case "download":
+			model.savePath = model.downloadPath()
+			return model.startRestore()
+		case "local":
+			model.target.Docker = false
+			return model.showForm(model.defaultDatabase(), "Database"), textinput.Blink
 		}
+		model.target.Docker = true
 		model.loading = "Listing containers"
 		return model, func() tea.Msg {
 			containers, err := restore.Containers(context.Background())
@@ -423,13 +565,69 @@ func (model Model) choose(index int) (tea.Model, tea.Cmd) {
 
 	case screenContainer:
 		model.target.Container = model.containers[index].Name
-		return model.showForm(), textinput.Blink
+		return model.showForm(model.defaultDatabase(), "Database"), textinput.Blink
 	}
 	return model, nil
 }
 
-func (model Model) showForm() Model {
-	database := unsafeNameCharacters.ReplaceAllString(strings.TrimSuffix(path.Base(model.file.Name), ".sql.gz"), "_")
+func (model Model) loadBackups() (tea.Model, tea.Cmd) {
+	model.loading = "Loading backups"
+	client, jobID := model.client, model.job.ID
+	return model, func() tea.Msg {
+		backups, err := client.Backups(context.Background(), jobID)
+		if err != nil {
+			return failedMsg{err}
+		}
+		return backupsMsg{backups}
+	}
+}
+
+func (model Model) profileKey() string {
+	return model.job.ID + "/" + path.Base(model.file.Name)
+}
+
+func (model Model) defaultDatabase() string {
+	return unsafeNameCharacters.ReplaceAllString(strings.TrimSuffix(path.Base(model.file.Name), ".sql.gz"), "_")
+}
+
+// The backup time in the name keeps downloads of different backups apart.
+func (model Model) downloadPath() string {
+	home, _ := os.UserHomeDir()
+	stamp := strings.NewReplacer("-", "", ":", "", " ", "-").Replace(shortTime(model.backup.CreatedAt))
+	name := strings.TrimSuffix(path.Base(model.file.Name), ".sql.gz") + "-" + stamp + ".sql.gz"
+	return filepath.Join(home, "Downloads", name)
+}
+
+func (model Model) canRestoreFinishedBackup() bool {
+	return model.mode == modeBackup && model.err == nil && model.backup.EncryptionKey == "" && len(model.backup.Files) > 0
+}
+
+func (model Model) showFiles() Model {
+	items := make([]pickItem, len(model.backup.Files))
+	for fileIndex, file := range model.backup.Files {
+		item := pickItem{label: path.Base(file.Name), detail: file.Size}
+		if !strings.HasSuffix(file.Name, ".sql.gz") {
+			item.disabled = true
+			item.detail += "  not a gzipped SQL dump"
+		}
+		items[fileIndex] = item
+	}
+	model.pickers[screenFiles] = newPicker("Files in the backup from "+shortTime(model.backup.CreatedAt), items)
+	model.screen = screenFiles
+	return model
+}
+
+func pollBackup(client *api.Client, backupID string) tea.Cmd {
+	return tea.Tick(3*time.Second, func(time.Time) tea.Msg {
+		backup, err := client.Backup(context.Background(), backupID)
+		if err != nil {
+			return failedMsg{err}
+		}
+		return statusMsg{backup}
+	})
+}
+
+func (model Model) showForm(database string, focusLabel string) Model {
 	model.labels = []string{"Host", "Port", "User", "Password", "Database"}
 	values := []string{model.target.Host, model.target.Port, model.target.User, "", database}
 	if model.target.Docker {
@@ -445,7 +643,7 @@ func (model Model) showForm() Model {
 		}
 		model.inputs[index] = input
 	}
-	model.focus = len(model.inputs) - 1
+	model.focus = max(slices.Index(model.labels, focusLabel), 0)
 	model.inputs[model.focus].Focus()
 	model.screen = screenForm
 	return model
@@ -491,11 +689,16 @@ func (model Model) submitForm() (tea.Model, tea.Cmd) {
 			model.target.Database = strings.TrimSpace(value)
 		}
 	}
+	return model.checkTarget()
+}
+
+func (model Model) checkTarget() (tea.Model, tea.Cmd) {
 	if err := model.target.Validate(model.options.AllowRemote); err != nil {
 		model.err = err
 		return model, nil
 	}
-	saveTarget(model.target)
+	model.config.Last = model.target
+	saveConfig(model.config)
 	model.loading = "Checking the target database"
 	target := model.target
 	return model, func() tea.Msg {
@@ -533,7 +736,7 @@ func (model Model) startRestore() (tea.Model, tea.Cmd) {
 	model.started = time.Now()
 	model.screen = screenRunning
 	client, backupID, fileName := model.client, model.backup.ID, model.file.Name
-	target, exists, restoreProgress := model.target, model.exists, model.progress
+	target, exists, restoreProgress, savePath := model.target, model.exists, model.progress, model.savePath
 	run := func() tea.Msg {
 		defer cancel()
 		links, err := client.Download(ctx, backupID)
@@ -546,6 +749,12 @@ func (model Model) startRestore() (tea.Model, tea.Cmd) {
 		}
 		if !found {
 			return doneMsg{fmt.Errorf("SnapShooter returned no download link for %s", path.Base(fileName))}
+		}
+		if savePath != "" {
+			if err := os.MkdirAll(filepath.Dir(savePath), 0o755); err != nil {
+				return doneMsg{err}
+			}
+			return doneMsg{restore.Save(ctx, link, savePath, restoreProgress)}
 		}
 		return doneMsg{restore.Run(ctx, link, target, exists, restoreProgress)}
 	}
@@ -576,6 +785,10 @@ func (model Model) View() string {
 	case model.screen == screenToken:
 		body = bold.Render("Connect to SnapShooter") + "\n\nCreate a token at " + link(tokenURL) + " and paste it here.\nIt is stored in your system keychain.\n\n" + model.token.View()
 		help = "enter save · ctrl+c quit"
+
+	case model.screen == screenBackingUp:
+		body = fmt.Sprintf("Backing up %s… %s, %s\n\nFollow each step at %s\nThe backup carries on at SnapShooter if you leave this screen.", model.job.Name, model.backup.Status, time.Since(model.started).Round(time.Second), link("https://app.snapshooter.com/backup/"+model.backup.ID))
+		help = "esc back to menu · ctrl+c quit"
 
 	case model.screen == screenForm:
 		lines := []string{bold.Render(model.targetTitle()), ""}
@@ -609,11 +822,14 @@ func (model Model) View() string {
 		help = "ctrl+c cancel"
 
 	case model.screen == screenDone:
-		body = fmt.Sprintf("Restored %s into %s on %s in %s.", path.Base(model.file.Name), model.target.Database, model.targetName(), time.Since(model.started).Round(time.Second))
+		body = model.result
 		if model.err != nil {
-			body = "The restore did not finish."
+			body = "That did not finish."
 		}
-		help = "enter back to jobs · ctrl+c quit"
+		help = "enter back to menu · ctrl+c quit"
+		if model.canRestoreFinishedBackup() {
+			help = "r restore this backup to this machine · " + help
+		}
 
 	default:
 		body = model.pickers[model.screen].view(model.height - 10)

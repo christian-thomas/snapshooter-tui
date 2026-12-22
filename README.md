@@ -1,8 +1,17 @@
 # snaptui
 
-A terminal UI for [SnapShooter](https://snapshooter.com) backups. It restores a MySQL
-backup to your own machine: pick a job, a backup and a database file, and it downloads the
-dump and imports it into a local MySQL or a Docker container.
+A terminal UI for [SnapShooter](https://snapshooter.com) backups. The menu offers three
+things:
+
+- **Back up**: pick a job and run it now. Choose "Back up" to wait for it to finish, or
+  "Back up and restore" to restore the new backup to this machine afterwards. Press `r` on
+  a finished backup to restore it after all.
+- **Restore**: pick a job, a backup and a database file, then download the dump and import
+  it into a local MySQL or a Docker container. After a successful restore, "Same as last
+  time" reuses that database and connection for the same job and file. "Download only"
+  saves the dump to `~/Downloads` without importing it.
+- **Job health**: every job's latest backup, with failed and overdue jobs first. A job is
+  overdue when it has missed two scheduled runs.
 
 This is an unofficial tool and is not affiliated with SnapShooter or DigitalOcean.
 
