@@ -43,10 +43,3 @@ homebrew_casks:
       branch: homebrew-cask-{{ .Version }}
       pull_request:
         enabled: true
-    # Deprecated by GoReleaser, but its replacement cannot run xattr, and macOS blocks the unsigned binary without this.
-    hooks:
-      post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/snaptui"]
-          end
