@@ -11,8 +11,12 @@ With Homebrew on macOS or Linux:
 
 ```sh
 brew tap christian-thomas/snapshooter-tui https://github.com/christian-thomas/snapshooter-tui
+brew trust christian-thomas/snapshooter-tui
 brew install --cask snaptui
 ```
+
+Recent Homebrew versions refuse casks from a tap until you trust it. If your Homebrew has
+no `brew trust` command, leave that line out.
 
 Or download the archive for your machine from the
 [releases page](https://github.com/christian-thomas/snapshooter-tui/releases), unpack it and
