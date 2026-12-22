@@ -8,7 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/christian-thomas/snapshooter-tui/internal/api"
+	"github.com/effect-digital/snapshooter-tui/internal/api"
 )
 
 func press(test *testing.T, model Model, keys ...string) Model {

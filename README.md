@@ -10,8 +10,8 @@ This is an unofficial tool and is not affiliated with SnapShooter or DigitalOcea
 With Homebrew on macOS or Linux:
 
 ```sh
-brew tap christian-thomas/snapshooter-tui https://github.com/christian-thomas/snapshooter-tui
-brew trust christian-thomas/snapshooter-tui
+brew tap effect-digital/snapshooter-tui https://github.com/effect-digital/snapshooter-tui
+brew trust effect-digital/snapshooter-tui
 brew install --cask snaptui
 ```
 
@@ -19,7 +19,7 @@ Recent Homebrew versions refuse casks from a tap until you trust it. If your Hom
 no `brew trust` command, leave that line out.
 
 Or download the archive for your machine from the
-[releases page](https://github.com/christian-thomas/snapshooter-tui/releases), unpack it and
+[releases page](https://github.com/effect-digital/snapshooter-tui/releases), unpack it and
 move `snaptui` somewhere on your `PATH`.
 
 snaptui checks for a newer release when it starts. Press `ctrl+u` to install it, or run

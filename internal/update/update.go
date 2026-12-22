@@ -11,7 +11,7 @@ import (
 	"github.com/creativeprojects/go-selfupdate"
 )
 
-const repository = "christian-thomas/snapshooter-tui"
+const repository = "effect-digital/snapshooter-tui"
 
 func updater(ctx context.Context) (*selfupdate.Updater, error) {
 	source, err := selfupdate.NewGitHubSource(selfupdate.GitHubConfig{APIToken: githubToken(ctx)})

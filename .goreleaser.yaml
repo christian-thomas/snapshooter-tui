@@ -21,10 +21,10 @@ checksum:
 homebrew_casks:
   - name: snaptui
     description: Terminal UI for backing up and restoring SnapShooter jobs
-    homepage: https://github.com/christian-thomas/snapshooter-tui
+    homepage: https://github.com/effect-digital/snapshooter-tui
     directory: Casks
     repository:
-      owner: christian-thomas
+      owner: effect-digital
       name: snapshooter-tui
       branch: homebrew-cask-{{ .Version }}
       pull_request:
