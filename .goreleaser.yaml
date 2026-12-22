@@ -1,0 +1,18 @@
+version: 2
+project_name: snaptui
+
+builds:
+  - binary: snaptui
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - formats: [tar.gz]
+
+# The self-updater looks for this exact file name.
+checksum:
+  name_template: checksums.txt
