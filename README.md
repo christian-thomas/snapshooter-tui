@@ -24,7 +24,7 @@ move `snaptui` somewhere on your `PATH`.
 
 snaptui checks for a newer release when it starts. Choose Update in the menu or press
 `ctrl+u` to install it, or run
-`brew upgrade --cask snaptui` if you installed with Homebrew.
+`brew update && brew upgrade --cask snaptui` if you installed with Homebrew.
 
 ## Get started
 
