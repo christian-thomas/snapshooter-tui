@@ -1,7 +1,39 @@
 # snaptui
 
-A terminal UI for [SnapShooter](https://snapshooter.com) backups. The menu offers three
-things:
+A terminal UI for [SnapShooter](https://snapshooter.com) backups. Run a backup, restore one
+to your own machine, or check the health of every job, without opening the web app.
+
+This is an unofficial tool and is not affiliated with SnapShooter or DigitalOcean.
+
+## Install
+
+With Homebrew on macOS or Linux:
+
+```sh
+brew tap christian-thomas/snapshooter-tui https://github.com/christian-thomas/snapshooter-tui
+brew install --cask snaptui
+```
+
+Or download the archive for your machine from the
+[releases page](https://github.com/christian-thomas/snapshooter-tui/releases), unpack it and
+move `snaptui` somewhere on your `PATH`.
+
+snaptui checks for a newer release when it starts. Press `ctrl+u` to install it, or run
+`brew upgrade --cask snaptui` if you installed with Homebrew.
+
+## Get started
+
+```sh
+snaptui
+```
+
+On first run it asks for an API token, which you create at
+<https://app.snapshooter.com/settings/api>. The token is stored in your system keychain.
+Set `SNAPSHOOTER_TOKEN` to supply it from the environment.
+
+A SnapShooter token has full access to your account, so treat it like a password.
+
+## What it does
 
 - **Back up**: pick a job and run it now. Choose "Back up" to wait for it to finish, or
   "Back up and restore" to restore the new backup to this machine afterwards. Press `r` on
@@ -12,30 +44,6 @@ things:
   saves the dump to `~/Downloads` without importing it.
 - **Job health**: every job's latest backup, with failed and overdue jobs first. A job is
   overdue when it has missed two scheduled runs.
-
-This is an unofficial tool and is not affiliated with SnapShooter or DigitalOcean.
-
-## Install
-
-Download the archive for your machine from the releases page, or with the GitHub CLI on an
-Apple silicon Mac:
-
-```sh
-gh release download --repo christian-thomas/snapshooter-tui --pattern '*darwin_arm64.tar.gz' --output - | tar -xz snaptui
-mv snaptui /usr/local/bin/
-```
-
-snaptui checks for a newer release on start and installs it when you press `ctrl+u`.
-
-## Use
-
-```sh
-snaptui
-```
-
-On first run it asks for an API token, which you create at
-`app.snapshooter.com/settings/api`. The token is stored in your system keychain. Set
-`SNAPSHOOTER_TOKEN` to supply it from the environment.
 
 Every list filters as you type. Several words narrow the list together, so `monthly 12-01`
 finds the monthly backup from 1st December.
@@ -56,18 +64,9 @@ finds the monthly backup from 1st December.
 
 If the target database exists, snaptui asks you to type its name, then drops and recreates
 it. It refuses a MySQL host other than this machine unless you start it with
-`--allow-remote`.
+`--allow-remote`. Database passwords are never saved.
 
 ## Limits
 
 - MySQL dumps (`.sql.gz`) only.
 - Encrypted backups are listed but cannot be restored yet.
-- The update check needs `GITHUB_TOKEN` or a logged-in `gh` while the repository is private.
-
-## Develop
-
-```sh
-go test ./...
-go run .
-goreleaser release --snapshot --clean
-```
