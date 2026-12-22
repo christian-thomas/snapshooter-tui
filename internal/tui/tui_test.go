@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/creativeprojects/go-selfupdate"
+
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/effect-digital/snapshooter-tui/internal/api"
@@ -182,4 +184,33 @@ func TestSavedProfileAndDownloadOnly(test *testing.T) {
 		test.Errorf("download only: screen %d, path %q", download.screen, download.savePath)
 	}
 	download.cancel()
+}
+
+func TestMenuOffersUpdateWhenAReleaseIsAvailable(test *testing.T) {
+	test.Setenv("HOME", test.TempDir())
+	model := New(Options{Version: "dev", Token: "token"})
+	model = send(model, jobsMsg{[]api.Job{{ID: "one", Name: "Alpha production"}}})
+	if view := model.View(); strings.Contains(view, "Update") {
+		test.Fatalf("menu should not offer an update without a release:\n%s", view)
+	}
+	if ignored := press(test, model, "4"); ignored.screen != screenMenu || ignored.updateNote != "" {
+		test.Fatalf("pressing 4 with no update on offer should do nothing, got screen %d", ignored.screen)
+	}
+	model = send(model, releaseMsg{&selfupdate.Release{}, "0.1.5"})
+	if view := model.View(); !strings.Contains(view, "install version 0.1.5") {
+		test.Fatalf("menu should offer the update:\n%s", view)
+	}
+	if byNumber := press(test, model, "2"); byNumber.mode != modeRestore || byNumber.screen != screenJobs {
+		test.Fatalf("pressing 2 should open the restore flow, got mode %d screen %d", byNumber.mode, byNumber.screen)
+	}
+	if byNumber := press(test, model, "4"); byNumber.updateNote != "Installing 0.1.5" {
+		test.Fatalf("pressing 4 should start the install, got note %q", byNumber.updateNote)
+	}
+	updated, command := press(test, model, "u", "p", "d").Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if model = updated.(Model); command == nil || model.updateNote != "Installing 0.1.5" {
+		test.Fatalf("choosing Update should start the install, got note %q", model.updateNote)
+	}
+	if model = send(model, updatedMsg{}); strings.Contains(model.View(), "install version") {
+		test.Fatalf("menu should drop the Update item once installed:\n%s", model.View())
+	}
 }
