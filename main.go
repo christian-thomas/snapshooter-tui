@@ -16,7 +16,9 @@ var version = "dev"
 
 func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.BoolVar(showVersion, "v", false, "shorthand for --version")
 	allowRemote := flag.Bool("allow-remote", false, "allow restoring to a MySQL host other than this machine")
+	flag.BoolVar(allowRemote, "r", false, "shorthand for --allow-remote")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)

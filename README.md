@@ -68,7 +68,7 @@ finds the monthly backup from 1st December.
 
 If the target database exists, snaptui asks you to type its name, then drops and recreates
 it. It refuses a MySQL host other than this machine unless you start it with
-`--allow-remote`. Database passwords are never saved.
+`--allow-remote` (or `-r`). Database passwords are never saved.
 
 ## Limits
 
